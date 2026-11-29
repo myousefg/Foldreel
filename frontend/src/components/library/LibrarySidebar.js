@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Clock, Copy, Folder, FolderOpen, Hash, Images, ShieldAlert, Star } from 'lucide-react';
+import { ChevronRight, Clock, Copy, Folder, FolderOpen, Hash, Images, Pin, PinOff, ShieldAlert, Star, Trash2 } from 'lucide-react';
 import { isLibraryDrag } from '@/lib/libraryDnd';
+import { usePinnedFolders } from '@/lib/pinnedFolders';
 
 function buildTree(dirs) {
   const root = { rel: '', name: '', count: 0, kids: new Map() };
@@ -38,9 +39,9 @@ function usePersistedSet(key) {
   return [set, toggle];
 }
 
-function Item({ icon: Icon, label, count, active, onClick, over, dropProps, depth = 0, caret, testid, title }) {
+function Item({ icon: Icon, label, count, active, onClick, over, dropProps, depth = 0, caret, testid, title, action }) {
   return (
-    <div className="flex items-center" style={{ paddingInlineStart: depth * 14 }}>
+    <div className="group relative flex items-center" style={{ paddingInlineStart: depth * 14 }}>
       {caret || <span className="w-5 shrink-0" />}
       <button
         type="button" onClick={onClick} aria-current={active ? 'true' : undefined} data-testid={testid} title={title || label}
@@ -50,8 +51,9 @@ function Item({ icon: Icon, label, count, active, onClick, over, dropProps, dept
       >
         <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span className="truncate flex-1">{label}</span>
-        {count != null && <span className="text-[11px] tabular-nums opacity-70">{count}</span>}
+        {count != null && <span className={`text-[11px] tabular-nums opacity-70 ${action ? 'group-hover:hidden group-focus-within:hidden' : ''}`}>{count}</span>}
       </button>
+      {action}
     </div>
   );
 }
@@ -60,6 +62,21 @@ export default function LibrarySidebar({ tree, place, folder, tag, onNavigate, o
   const [open, toggleOpen] = usePersistedSet('foldreel_library_open');
   const [over, setOver] = useState(null);
   const root = useMemo(() => buildTree(tree?.dirs || []), [tree]);
+  const [pins, togglePin] = usePinnedFolders();
+  const known = useMemo(() => new Set((tree?.dirs || []).map((d) => d.rel)), [tree]);
+  const counts = useMemo(() => new Map((tree?.dirs || []).map((d) => [d.rel, d.count])), [tree]);
+  const pinned = pins.filter((rel) => known.has(rel));
+
+  // Sits on top of the row's count while the pointer is over it, so the row keeps its width.
+  const pinButton = (rel, on) => (
+    <button
+      type="button" onClick={() => togglePin(rel)} data-testid={`library-pin-${rel}`}
+      aria-label={`${on ? t('library.unpin') : t('library.pin')}: ${rel.split('/').pop()}`} title={on ? t('library.unpin') : t('library.pin')}
+      className="absolute end-1.5 hidden group-hover:flex group-focus-within:flex w-6 h-6 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {on ? <PinOff className="w-3.5 h-3.5" aria-hidden="true" /> : <Pin className="w-3.5 h-3.5" aria-hidden="true" />}
+    </button>
+  );
 
   const drop = (target, key) => ({
     onDragOver: (e) => { if (isLibraryDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = (e.ctrlKey || e.altKey) ? 'copy' : 'move'; setOver(key); } },
@@ -85,6 +102,7 @@ export default function LibrarySidebar({ tree, place, folder, tag, onNavigate, o
           icon={expanded && atFolders && folder === node.rel ? FolderOpen : Folder} label={node.name} count={node.count} depth={depth}
           active={atFolders && folder === node.rel} caret={caret} testid={`library-tree-${node.rel}`} title={node.rel}
           onClick={() => onNavigate({ folder: node.rel })} over={over === `f:${node.rel}`} dropProps={drop({ type: 'folder', rel: node.rel }, `f:${node.rel}`)}
+          action={pinButton(node.rel, pins.includes(node.rel))}
         />
         {expanded && kids.map((k) => renderNode(k, depth + 1))}
       </div>
@@ -103,6 +121,23 @@ export default function LibrarySidebar({ tree, place, folder, tag, onNavigate, o
       <Item icon={Clock} label={t('library.place.recent')} count={tree?.recent} active={place === 'recent'} onClick={() => onNavigate({ place: 'recent' })} testid="library-place-recent" />
       <Item icon={Copy} label={t('library.place.duplicates')} active={place === 'duplicates'} onClick={() => onNavigate({ place: 'duplicates' })} testid="library-place-duplicates" />
       <Item icon={ShieldAlert} label={t('library.place.corrupted')} active={place === 'corrupted'} onClick={() => onNavigate({ place: 'corrupted' })} testid="library-place-corrupted" />
+      {typeof window !== 'undefined' && window.electronAPI?.openRecycleBin && (
+        <Item icon={Trash2} label={t('library.place.recycleBin')} title={t('library.recycleBinHint')} onClick={() => window.electronAPI.openRecycleBin()} testid="library-place-recycle" />
+      )}
+
+      {pinned.length > 0 && (
+        <>
+          {heading(t('library.pinned'))}
+          {pinned.map((rel) => (
+            <Item
+              key={rel} icon={Pin} label={rel.split('/').pop()} title={rel} count={counts.get(rel)}
+              active={atFolders && folder === rel} onClick={() => onNavigate({ folder: rel })} testid={`library-pinned-${rel}`}
+              over={over === `p:${rel}`} dropProps={drop({ type: 'folder', rel }, `p:${rel}`)}
+              action={pinButton(rel, true)}
+            />
+          ))}
+        </>
+      )}
 
       {heading(t('library.folders'))}
       {[...root.kids.values()].map((k) => renderNode(k, 0))}

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPathForFile: (file) => webUtils.getPathForFile(file),
   openPath:     (p)    => ipcRenderer.invoke('open-path', p),
   showInFolder: (p)    => ipcRenderer.invoke('show-in-folder', p),
+  openRecycleBin: ()   => ipcRenderer.invoke('open-recycle-bin'),
   openExternal: (url)  => ipcRenderer.invoke('open-external', url),
   getPaths:     ()     => ipcRenderer.invoke('get-paths'),
   getExtensionDir: ()  => ipcRenderer.invoke('get-extension-dir'),

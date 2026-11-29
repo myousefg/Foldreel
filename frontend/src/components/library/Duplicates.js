@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Loader2, Trash2 } from 'lucide-react';
+import { Check, Columns2, Copy, Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { libraryApi, thumbUrl } from '@/lib/api';
 import { formatSize } from '@/lib/utils';
+import CompareDialog from '@/components/library/CompareDialog';
 
 /**
  * Sets of identical files. Tick the copies you do not want and delete them;
@@ -12,9 +13,10 @@ export default function Duplicates({ version, onDelete, onOpen, t, fmt }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sel, setSel] = useState(() => new Set());
+  const [cmp, setCmp] = useState(null); // index of the set being compared
 
   const load = useCallback(() => {
-    setData(null); setError(false); setSel(new Set());
+    setData(null); setError(false); setSel(new Set()); setCmp(null);
     libraryApi.duplicates().then(setData).catch(() => setError(true));
   }, []);
   useEffect(() => { load(); }, [load, version]);
@@ -26,6 +28,12 @@ export default function Duplicates({ version, onDelete, onOpen, t, fmt }) {
     for (const g of groups) g.files.slice(1).forEach((f) => next.add(f.path)); // files arrive oldest first
     setSel(next);
   };
+  // Keep one copy of a set: every other copy gets marked, this one does not.
+  const keepOnly = (g, path) => setSel((prev) => {
+    const n = new Set(prev);
+    for (const f of g.files) { if (f.path === path) n.delete(f.path); else n.add(f.path); }
+    return n;
+  });
   const freed = useMemo(() => groups.reduce((sum, g) => sum + g.size * g.files.filter((f) => sel.has(f.path)).length, 0), [groups, sel]);
 
   if (error) return <p className="py-16 text-center text-sm text-muted-foreground">{t('library.dupFailed')}</p>;
@@ -45,21 +53,27 @@ export default function Duplicates({ version, onDelete, onOpen, t, fmt }) {
   }
 
   return (
-    <div className="space-y-4" data-testid="library-duplicates">
-      <div className="flex items-center gap-3 flex-wrap">
+    <div data-testid="library-duplicates">
+      {/* stays at the top while the sets scroll, so deleting never means scrolling back up */}
+      <div className="sticky top-0 z-20 -mt-1 pt-1 pb-3 mb-4 bg-background/95 backdrop-blur border-b border-border/60 flex items-center gap-3 flex-wrap" data-testid="library-dup-bar">
         <p className="text-[13px]">{t('library.dupSummary', { count: data.group_count, size: formatSize(data.wasted) })}</p>
-        <Button size="sm" variant="outline" onClick={keepOne} data-testid="library-dup-keep-one"><Copy className="w-3.5 h-3.5 me-1.5" aria-hidden="true" />{t('library.dupKeepOne')}</Button>
+        <Button size="sm" variant="outline" className="h-8" onClick={keepOne} data-testid="library-dup-keep-one"><Copy className="w-3.5 h-3.5 me-1.5" aria-hidden="true" />{t('library.dupKeepOne')}</Button>
         <Button
-          size="sm" variant="destructive" disabled={sel.size === 0} data-testid="library-dup-delete"
+          size="sm" variant="destructive" className="h-8 ms-auto" disabled={sel.size === 0} data-testid="library-dup-delete"
           onClick={() => onDelete([...sel], () => load())}
         >
           <Trash2 className="w-3.5 h-3.5 me-1.5" aria-hidden="true" />{t('library.dupDelete', { count: sel.size, size: formatSize(freed) })}
         </Button>
       </div>
-      <ul className="space-y-3">
+      <ul className="space-y-3 pb-4">
         {groups.map((g, gi) => (
           <li key={g.files[0].path} className="rounded-xl border border-border p-3">
-            <p className="text-xs text-muted-foreground mb-2">{t('library.dupSet', { count: g.files.length, size: formatSize(g.size) })}</p>
+            <div className="flex items-center gap-3 mb-2">
+              <p className="text-xs text-muted-foreground">{t('library.dupSet', { count: g.files.length, size: formatSize(g.size) })}</p>
+              <Button size="sm" variant="ghost" className="h-7 ms-auto px-2 text-xs" onClick={() => setCmp(gi)} data-testid="library-dup-compare">
+                <Columns2 className="w-3.5 h-3.5 me-1.5" aria-hidden="true" />{t('library.compare')}
+              </Button>
+            </div>
             <div className="flex gap-3 overflow-x-auto pb-1">
               {g.files.map((f, i) => (
                 <div key={f.path} className="w-40 shrink-0" data-testid="library-dup-file">
@@ -84,6 +98,9 @@ export default function Duplicates({ version, onDelete, onOpen, t, fmt }) {
           </li>
         ))}
       </ul>
+      {cmp != null && (
+        <CompareDialog groups={groups} index={cmp} onIndex={setCmp} sel={sel} toggle={toggle} keepOnly={keepOnly} onClose={() => setCmp(null)} t={t} fmt={fmt} />
+      )}
     </div>
   );
 }

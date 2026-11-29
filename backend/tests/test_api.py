@@ -1058,3 +1058,14 @@ def test_library_corrupted_check_flags_broken_files_only(live):
             break
         _t.sleep(0.2)
     assert "cut.jpg" not in {f["name"] for f in state["files"]}
+    # "Not damaged" keeps a file out of the list, even through a deep scan
+    live.request("POST", "/api/library/corrupted/dismiss", {"paths": [str(root / "fake.jpg")]})
+    state = live.request("GET", "/api/library/corrupted")[1]
+    assert "fake.jpg" not in {f["name"] for f in state["files"]}
+    live.request("POST", "/api/library/corrupted/scan", {"deep": True})
+    for _ in range(100):
+        state = live.request("GET", "/api/library/corrupted")[1]
+        if not state["running"]:
+            break
+        _t.sleep(0.2)
+    assert "fake.jpg" not in {f["name"] for f in state["files"]}

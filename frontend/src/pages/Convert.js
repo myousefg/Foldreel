@@ -91,7 +91,7 @@ function VideoTargetItems() {
   );
 }
 
-function Thumb({ path, kind, view }) {
+function Thumb({ path, kind, view = 'list' }) {
   const [failed, setFailed] = useState(false);
   const FallbackIcon = kind === 'video' ? Video : ImageIcon;
   const { box, fetch } = VIEW_BOX[view];

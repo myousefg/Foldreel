@@ -3,6 +3,31 @@
 All notable changes to Foldreel are recorded here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.1] - 2026-11-29
+
+### Added
+- **Pin folders** in the Library sidebar: hover a folder and press the pin, or right-click, Pin to sidebar. Pinned
+  folders sit under Places.
+- **Recycle Bin** in the Library sidebar, opening the Windows Recycle Bin where deleted files can be restored.
+- **Compare** on Duplicates: the copies in a set side by side at full size, with their folder, date and size, and
+  Keep this one or Delete this one for each. Arrow keys move between sets.
+- Corrupted: **Not damaged** keeps a file out of the list, and the list can be filtered and sorted by type, name,
+  size or date, with videos and pictures in their own sections.
+- A new app icon: a graphite tile with a folded corner and an orange film reel.
+
+### Changed
+- The Delete bars of Duplicates and Corrupted stay at the top while you scroll.
+- Corrupted shows large pictures in a grid instead of small rows.
+- Folders show their size in the Library, including in the details list and in small icons.
+- The full-size viewer starts below the top strip, so its buttons are no longer under the window buttons.
+
+### Fixed
+- Converting files no longer ends in "Something broke on this screen" once a conversion has finished.
+- Corrupted no longer lists videos that play. A stray complaint in the sound, or one bad frame, is not damage; a
+  file that cannot be opened, has no picture, or has many bad frames is. Files listed by 1.2.0 are checked again.
+- Corrupted no longer lists files it could not open because of their name or path.
+- Watch: creators that were already up to date now get their profile picture, instead of the site's logo.
+
 ## [1.2.0] - 2026-11-27
 
 ### Added

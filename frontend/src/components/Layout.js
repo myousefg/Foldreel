@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
@@ -24,6 +24,11 @@ export default function Layout({ children }) {
   const [pageWide, setPageWide] = useState(false);
   const titleKey = PAGE_TITLE_KEYS[location.pathname];
   const bar = hasCustomTitleBar(); // the desktop app draws its own top strip
+  // Full-window viewers sit below the strip so the window buttons never cover theirs.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--titlebar-h', bar ? '2.5rem' : '0rem');
+    return () => document.documentElement.style.removeProperty('--titlebar-h');
+  }, [bar]);
   // The Library is a file explorer and the editor a workspace: they take the whole window instead of the centred column.
   const wide = location.pathname === '/library' || pageWide;
 

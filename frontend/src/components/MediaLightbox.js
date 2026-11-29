@@ -32,7 +32,7 @@ export default function MediaLightbox({ files, index, onIndex, onClose }) {
   return (
     <div
       role="dialog" aria-modal="true" aria-label={file.name} data-keep-inspector
-      className="fixed inset-0 z-[60] flex flex-col bg-black/90"
+      className="fixed inset-x-0 bottom-0 top-[var(--titlebar-h,0px)] z-[60] flex flex-col bg-black/90"
       onClick={onClose}
     >
       <div className="flex items-center gap-3 h-14 px-4 shrink-0 text-white" onClick={(e) => e.stopPropagation()}>

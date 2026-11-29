@@ -57,6 +57,7 @@ export const libraryApi = {
   corrupted:   ()       => api.get('/library/corrupted').then(r => r.data),
   corruptScan: (deep)   => api.post('/library/corrupted/scan', { deep: !!deep }).then(r => r.data),
   corruptStop: ()       => api.post('/library/corrupted/cancel').then(r => r.data),
+  corruptDismiss: (paths) => api.post('/library/corrupted/dismiss', { paths }).then(r => r.data),
 };
 
 export const previewApi = {

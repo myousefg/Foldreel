@@ -502,6 +502,16 @@ ipcMain.handle('open-path', async (_, p) => {
   return false;
 });
 
+// The real Recycle Bin, where Foldreel's deletes go and where they can be restored from.
+ipcMain.handle('open-recycle-bin', async () => {
+  if (process.platform === 'win32') {
+    const { spawn } = require('child_process');
+    spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref();
+    return true;
+  }
+  return false;
+});
+
 ipcMain.handle('get-extension-dir', () => resolveBundledDir('extension'));
 
 ipcMain.handle('show-in-folder', (_, p) => {

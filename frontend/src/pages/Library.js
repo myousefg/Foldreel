@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   ArrowDownAZ, ArrowLeftRight, ArrowUp, ChevronLeft, ChevronRight, Clipboard, Copy, ExternalLink, FolderInput, FolderOpen,
-  FolderPlus, FolderTree, Hash, Info, LayoutGrid, List, Loader2, PanelLeft, RefreshCw, Scissors, Search, Star, Tag, Trash2, X,
+  FolderPlus, FolderTree, Hash, Info, LayoutGrid, List, Loader2, PanelLeft, Pin, PinOff, RefreshCw, Scissors, Search, Star, Tag, Trash2, X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,6 +25,7 @@ import { libraryApi } from '@/lib/api';
 import { isElectron } from '@/lib/electron';
 import { handoff } from '@/lib/handoff';
 import { useLibraryClipboard, libraryClipboard } from '@/lib/libraryClipboard';
+import { usePinnedFolders } from '@/lib/pinnedFolders';
 import { DRAG_TYPE, isLibraryDrag, readDrag, setDragBadge } from '@/lib/libraryDnd';
 import { useLibraryActions } from '@/lib/useLibraryActions';
 import { useLibraryData, useLibraryVersion } from '@/lib/useLibraryData';
@@ -62,6 +63,7 @@ export default function Library() {
   const { t, lang } = useI18n();
   const { settings } = useSettings();
   const navigate = useNavigate();
+  const [pins, togglePin] = usePinnedFolders();
   const [params, setParams] = useSearchParams();
   const folder = params.get('folder') || '';
   const place = params.get('place') || 'all';
@@ -599,6 +601,7 @@ export default function Library() {
     return [
       { id: 'open', label: t('library.open'), icon: ExternalLink, shortcut: 'Enter', hidden: paths.length !== 1, onSelect: () => openEntry(m.idx) },
       { id: 'open-app', label: t('library.openDefault'), hidden: !isElectron || !single || single.type !== 'file', onSelect: () => window.electronAPI.openPath(single.path) },
+      { id: 'pin', label: pins.includes(oneFolder?.rel) ? t('library.unpin') : t('library.pin'), icon: pins.includes(oneFolder?.rel) ? PinOff : Pin, hidden: !oneFolder, onSelect: () => togglePin(oneFolder.rel) },
       { id: 'reveal', label: t('library.showInFolder'), icon: FolderOpen, hidden: !isElectron || !single || !window.electronAPI?.showInFolder, onSelect: () => window.electronAPI.showInFolder(single.path) },
       { separator: true },
       { id: 'cut', label: t('library.cut'), icon: Scissors, shortcut: 'Ctrl+X', onSelect: () => { libraryClipboard.set('move', paths); finishSelect(); } },

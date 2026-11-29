@@ -150,7 +150,7 @@ DEFAULT_OUTPUT_DIR = (
     os.environ.get("FOLDREEL_DEFAULT_OUTPUT")
     or str(Path.home() / "Downloads" / "Foldreel")
 )
-APP_VERSION = "1.2.0"                                # single source at runtime
+APP_VERSION = "1.2.1"                                # single source at runtime
 # Set by the Electron shell when running as the Microsoft Store package. A Store app is
 # updated by the Store, and must not download and run replacement executables itself.
 IS_STORE = os.environ.get("FOLDREEL_STORE") == "1"
@@ -532,6 +532,7 @@ CREATE INDEX IF NOT EXISTS idx_organize_log_organized ON organize_log(organized_
             ("jobs", "skipped_json", "TEXT DEFAULT '[]'"),
             ("jobs", "watch_id", "TEXT DEFAULT ''"),
             ("conversions", "options_json", "TEXT DEFAULT '{}'"),
+            ("lib_checks", "ver", "INTEGER DEFAULT 0"),
         ]:
             try:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
@@ -1892,6 +1893,52 @@ async def _trigger_watch(w: dict):
     await manager.enqueue(job_id)
 
 
+# A watch only learns its creator's picture from files it downloads, so one that is up to date (nothing new
+# to download) would show the site's logo forever. This asks gallery-dl for the metadata of the first item
+# instead: one watch per tick, and a given watch is tried again no sooner than every six hours.
+_avatar_tried: Dict[str, float] = {}
+
+
+async def _backfill_avatar(w: dict) -> None:
+    wid = w["id"]
+    _avatar_tried[wid] = time.time()
+    try:
+        opts = json.loads(w.get("options_json") or "{}")
+    except Exception:
+        opts = {}
+    cfg = None
+    try:
+        cfg = resolve_preset_config(opts, f"avatar-{wid}", base_cfg=write_gdl_config())
+        argv = [gdl_bin(), "--config", str(cfg), "--config-ignore", "--no-colors", "--dump-json", "--range", "1",
+                _normalize_url(w["url"])]
+        proc = await asyncio.create_subprocess_exec(
+            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            env=sub_env(), creationflags=CREATE_NO_WINDOW, cwd=str(BASE_DIR))
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return
+        try:
+            messages = json.loads(out.decode("utf-8", "replace") or "[]")
+        except ValueError:
+            return
+        for msg in messages if isinstance(messages, list) else []:
+            for part in msg if isinstance(msg, list) else []:
+                got = _avatar_from_meta(part) if isinstance(part, dict) else ""
+                if got and await asyncio.to_thread(_save_watch_avatar, wid, got):
+                    await ws_manager.broadcast({"type": "watch.update", "id": wid})
+                    return
+    except Exception:  # noqa: BLE001 - a missing picture is not worth an error
+        log.debug("avatar backfill failed for %s", wid, exc_info=True)
+    finally:
+        if cfg:
+            try:
+                cfg.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 async def _tick_watches():
     # A watch already mid-run (its last trigger hasn't finalized yet) is
     # skipped rather than re-triggered - last_checked_at only updates on
@@ -1913,6 +1960,14 @@ async def _tick_watches():
             except Exception:
                 pass
         await _trigger_watch(w)
+    # one picture hunt per tick, for the first watch that has none
+    for w in db_all("SELECT * FROM watches WHERE enabled=1"):
+        if w["id"] in active_watch_ids or _avatar_path(w["id"]).is_file():
+            continue
+        if time.time() - _avatar_tried.get(w["id"], 0.0) < 6 * 3600:
+            continue
+        await _backfill_avatar(w)
+        break
 
 
 async def _watch_loop():
@@ -4576,6 +4631,41 @@ def _ff_decode(args: List[str], timeout: float) -> Optional[str]:
     return (lines[0] if lines else "could not be decoded")[:160]
 
 
+_CHECK_VER = 2  # bump when the checks change; files flagged by an older version are looked at again
+_NOT_THE_FILE = re.compile(r"no such file|permission denied|invalid argument|cannot find|access is denied|too long", re.I)
+
+
+def _ff_video_decode(path: str, pre: List[str], timeout: float) -> Optional[tuple]:
+    """Decode only the picture of a video. Returns (frames decoded, lines ffmpeg complained about), or
+    None when it can not be judged (no ffmpeg, too slow, the file can not be reached from here).
+    The sound is left out on purpose: a hiccup in the audio does not stop a video from playing."""
+    ff = _ffmpeg_bin()
+    if not ff:
+        return None
+    try:
+        r = subprocess.run(
+            [ff, "-v", "error", "-nostdin", *pre, "-i", path, "-map", "0:v:0", "-an", "-sn", "-dn",
+             "-f", "null", "-progress", "pipe:1", "-nostats", "-"],
+            capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    problems = [ln.strip() for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()]
+    if any(_NOT_THE_FILE.search(ln) for ln in problems):
+        return None
+    frames = 0
+    for ln in r.stdout.decode("utf-8", "replace").splitlines():
+        if ln.startswith("frame="):
+            try:
+                frames = int(ln[6:].strip())
+            except ValueError:
+                pass
+    return frames, problems
+
+
+def _tidy(line: str) -> str:
+    return re.sub(r"^\[[^\]]*\]\s*", "", line).strip()[:140]
+
+
 def _check_image(path: str) -> str:
     """'' when the picture opens and decodes completely, else why not."""
     try:
@@ -4604,9 +4694,9 @@ def _check_image(path: str) -> str:
 
 
 def _check_video(path: str, deep: bool) -> str:
-    """'' when the video looks whole, else why not."""
+    """'' when the video looks whole, else why not. A video that plays is not flagged for a few stray
+    complaints: it takes a file that can not be opened, has no picture, or whose picture is full of errors."""
     probe = tool_path("ffprobe") or shutil.which("ffprobe")
-    duration = 0.0
     if probe:
         try:
             r = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path],
@@ -4614,6 +4704,8 @@ def _check_video(path: str, deep: bool) -> str:
         except (subprocess.TimeoutExpired, OSError):
             return ""
         if r.returncode != 0:
+            if _NOT_THE_FILE.search(r.stderr.decode("utf-8", "replace")) and os.path.exists(path):
+                return ""  # the file is there; this tool just could not reach it
             return "Can not be opened (unfinished or damaged)"
         try:
             info = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
@@ -4625,16 +4717,24 @@ def _check_video(path: str, deep: bool) -> str:
             duration = float((info.get("format") or {}).get("duration") or 0)
         except (TypeError, ValueError):
             duration = 0.0
+    else:
+        duration = 0.0
+
+    def verdict(res, limit: int, where: str) -> str:
+        if not res:
+            return ""
+        frames, problems = res
+        if problems and (frames == 0 or len(problems) >= limit):
+            return f"Damaged{where}: {_tidy(problems[0])}"
+        return ""
+
     if deep:
-        err = _ff_decode(["-i", path, "-f", "null", "-"], 1800)
-        return ("Damaged: " + err) if err else ""
-    err = _ff_decode(["-t", "3", "-i", path, "-f", "null", "-"], 60)
-    if err:
-        return "Damaged: " + err
+        return verdict(_ff_video_decode(path, [], 1800), 3, "")
+    out = verdict(_ff_video_decode(path, ["-t", "3"], 60), 6, " at the start")
+    if out:
+        return out
     if duration > 8:
-        err = _ff_decode(["-sseof", "-3", "-i", path, "-f", "null", "-"], 60)
-        if err:
-            return "Damaged near the end: " + err
+        return verdict(_ff_video_decode(path, ["-sseof", "-3"], 60), 6, " near the end")
     return ""
 
 
@@ -4650,11 +4750,13 @@ def _corrupt_scan(deep: bool) -> None:
     try:
         _library_ensure()
         rows = db_all(
-            "SELECT f.path, f.kind, f.size, f.mtime, c.size AS csize, c.mtime AS cmtime, c.deep AS cdeep "
+            "SELECT f.path, f.kind, f.size, f.mtime, c.size AS csize, c.mtime AS cmtime, c.deep AS cdeep, c.ok AS cok, c.ver AS cver "
             "FROM lib_files f LEFT JOIN lib_checks c ON c.path = f.path")
         todo = []
         for r in rows:
             seen = r["csize"] is not None and r["csize"] == r["size"] and r["cmtime"] == r["mtime"]
+            if seen and not r["cok"] and (r["cver"] or 0) < _CHECK_VER:
+                seen = False  # flagged by an older, stricter check: look again
             if seen and (not deep or r["kind"] != "video" or r["cdeep"]):
                 continue
             todo.append(r)
@@ -4668,7 +4770,7 @@ def _corrupt_scan(deep: bool) -> None:
                 c = _conn()
                 try:
                     c.executemany(
-                        "INSERT OR REPLACE INTO lib_checks (path, size, mtime, deep, ok, reason) VALUES (?,?,?,?,?,?)", writes)
+                        "INSERT OR REPLACE INTO lib_checks (path, size, mtime, deep, ok, reason, ver) VALUES (?,?,?,?,?,?,?)", writes)
                     c.commit()
                 finally:
                     c.close()
@@ -4678,7 +4780,7 @@ def _corrupt_scan(deep: bool) -> None:
             if st["cancel"]:
                 return None
             reason = _check_file(r["path"], r["kind"], r["size"], deep)
-            return (r["path"], r["size"], r["mtime"], 1 if deep else 0, 0 if reason else 1, reason)
+            return (r["path"], r["size"], r["mtime"], 1 if deep else 0, 0 if reason else 1, reason, _CHECK_VER)
 
         with ThreadPoolExecutor(max_workers=max(1, min(3, (os.cpu_count() or 2) - 1))) as pool:
             for res in pool.map(one, todo):
@@ -4722,6 +4824,31 @@ def library_corrupted_scan(body: CorruptScanIn):
         _corrupt_state.update(running=True, cancel=False, done=0, total=0, deep=body.deep)
     threading.Thread(target=_corrupt_scan, args=(body.deep,), name="corrupt-scan", daemon=True).start()
     return {"started": True}
+
+
+class CorruptDismissIn(BaseModel):
+    paths: List[str]
+
+
+@api.post("/library/corrupted/dismiss")
+def library_corrupted_dismiss(body: CorruptDismissIn):
+    """Keep these files and stop listing them. Remembered until a file changes."""
+    n = 0
+    with _db_lock:
+        c = _conn()
+        try:
+            for p in body.paths:
+                row = c.execute("SELECT size, mtime FROM lib_files WHERE path = ?", (p,)).fetchone()
+                if not row:
+                    continue
+                c.execute("INSERT OR REPLACE INTO lib_checks (path, size, mtime, deep, ok, reason, ver) VALUES (?,?,?,1,1,'',?)",
+                          (p, row[0], row[1], _CHECK_VER))
+                n += 1
+            c.commit()
+        finally:
+            c.close()
+    _lib_state["version"] += 1
+    return {"dismissed": n}
 
 
 @api.post("/library/corrupted/cancel")

@@ -147,7 +147,7 @@ function EntryCellBase({
         </span>
         <span className="truncate text-muted-foreground" title={entry.folder}>{isFolder ? '' : (entry.folder || t('library.rootName'))}</span>
         <span className="text-muted-foreground">{isFolder ? t('library.folderType') : typeLabel(entry)}</span>
-        <span className="text-muted-foreground tabular-nums text-end">{isFolder ? '' : meta}</span>
+        <span className="text-muted-foreground tabular-nums text-end">{isFolder ? formatSize(entry.size) : meta}</span>
         <span className="text-muted-foreground tabular-nums truncate">{isFolder ? '' : fmt(entry.mtime)}</span>
         <span className="flex justify-center">
           {!isFolder && <StarButton on={entry.fav} always={entry.fav} label={t(entry.fav ? 'library.unfavorite' : 'library.favorite')} onClick={(e) => h.star(e, idx)} />}
@@ -181,7 +181,7 @@ function EntryCellBase({
   }
 
   // ── icons ─────────────────────────────────────────────────────────────────
-  const showCaptionMeta = mode !== 'small';
+  const showCaptionMeta = mode !== 'small' || isFolder;
   return (
     <div
       {...common}

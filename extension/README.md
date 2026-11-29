@@ -54,6 +54,8 @@ Then connect it to Foldreel:
     the page (a whole-window "offer" wall, a corner offer). A page that has
     done this and then opens another site in a new tab (a redirect) has that tab
     closed, and you stay where you were; the settings page has a switch for it.
+    The toolbar icon shows how many were stopped on the page you are on (the settings page can switch
+    that number off).
     Sign-in, payment and share windows opened by a
     button you press still work. If a site breaks, switch it off for that site
     here, or turn it off for every site under **Every site**. Hidden things are only hidden, never deleted,

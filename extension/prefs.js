@@ -7,9 +7,10 @@
 //   popupsEnabled     the pop-up and overlay blocker, globally
 //   popupsAllowedHosts hostnames where the blocker stays off regardless
 //   popupsCloseTabs   close a tab that an ad page opened (a redirect to another site)
+//   popupsBadge       show how many the blocker stopped on the toolbar icon
 
 const Prefs = {
-  defaults: { hoverEnabled: true, hoverHiddenHosts: [], popupsEnabled: true, popupsAllowedHosts: [], popupsCloseTabs: true },
+  defaults: { hoverEnabled: true, hoverHiddenHosts: [], popupsEnabled: true, popupsAllowedHosts: [], popupsCloseTabs: true, popupsBadge: true },
 
   get() {
     return chrome.storage.local.get(this.defaults);

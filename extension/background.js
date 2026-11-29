@@ -166,6 +166,7 @@ chrome.webRequest.onBeforeRequest.addListener(
     const key = `media_${details.tabId}`;
     if (details.type === 'main_frame') {
       chrome.storage.session.remove([key, `blocked_${details.tabId}`]);
+      showBlockedBadge(details.tabId);
       return;
     }
     const playlist = STREAM_PLAYLIST.test(details.url);
@@ -193,7 +194,22 @@ function addBlocked(tabId, n) {
   blockedQueue = blockedQueue
     .then(() => chrome.storage.session.get(key))
     .then((got) => chrome.storage.session.set({ [key]: (got[key] || 0) + n }))
+    .then(() => showBlockedBadge(tabId))
     .catch(() => {});
+}
+
+// The number the blocker has stopped on a tab's page, on the toolbar icon of that tab (when switched on).
+// A tab's own badge wins over the shared one, so this is also what flashBadge puts back after it is done.
+async function showBlockedBadge(tabId) {
+  try {
+    const [{ popupsBadge }, got] = await Promise.all([
+      chrome.storage.local.get({ popupsBadge: true }),
+      chrome.storage.session.get(`blocked_${tabId}`),
+    ]);
+    const n = popupsBadge === false ? 0 : (got[`blocked_${tabId}`] || 0);
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: '#6b6475' });
+    await chrome.action.setBadgeText({ tabId, text: n ? (n > 99 ? '99+' : String(n)) : '' });
+  } catch (_) { /* the tab is gone */ }
 }
 
 // ── Close tabs that an ad page opens ──────────────────────────────────────────
@@ -309,11 +325,18 @@ const BADGE = {
   'not-paired': { text: '?', color: '#f59e0b' },
 };
 
-async function flashBadge(result) {
+async function flashBadge(result, tabId) {
   const badge = BADGE[result.ok ? 'ok' : result.reason] || BADGE.error;
-  await chrome.action.setBadgeBackgroundColor({ color: badge.color });
-  await chrome.action.setBadgeText({ text: badge.text });
-  setTimeout(() => chrome.action.setBadgeText({ text: '' }), 2000);
+  // On the tab itself when there is one, because that tab's own badge (the blocked count) would hide a shared one.
+  const where = tabId != null ? { tabId } : {};
+  try {
+    await chrome.action.setBadgeBackgroundColor({ ...where, color: badge.color });
+    await chrome.action.setBadgeText({ ...where, text: badge.text });
+  } catch (_) { return; }
+  setTimeout(() => {
+    if (tabId != null) showBlockedBadge(tabId);
+    else chrome.action.setBadgeText({ text: '' });
+  }, 2000);
 }
 
 // The toolbar button opens popup.html instead of firing this (a
@@ -334,17 +357,17 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const page = info.pageUrl || tab?.url;
   if (info.menuItemId === 'foldreel-send-link') {
-    if (info.linkUrl) await flashBadge(await sendUrls([info.linkUrl]));
+    if (info.linkUrl) await flashBadge(await sendUrls([info.linkUrl]), tab?.id);
     return;
   }
   if (info.menuItemId === 'foldreel-send-image' || info.menuItemId === 'foldreel-send-video') {
     // The file itself, with the page it sits on as the referer (most CDNs check it). A video that is an
     // in-memory stream has no address of its own, so the page is what gets sent.
-    if (/^https?:/i.test(info.srcUrl || '')) await flashBadge(await sendUrls([info.srcUrl], page ? { referer: page } : undefined));
-    else if (page) await flashBadge(await sendUrls([page]));
+    if (/^https?:/i.test(info.srcUrl || '')) await flashBadge(await sendUrls([info.srcUrl], page ? { referer: page } : undefined), tab?.id);
+    else if (page) await flashBadge(await sendUrls([page]), tab?.id);
     return;
   }
-  if (page) await flashBadge(await sendUrls([page]));
+  if (page) await flashBadge(await sendUrls([page]), tab?.id);
 });
 
 // Keyboard shortcut (Alt+Shift+F by default, rebindable at
@@ -353,5 +376,11 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'send-page') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.url || !/^https?:\/\//.test(tab.url)) return;
-  await flashBadge(await sendUrls([tab.url]));
+  await flashBadge(await sendUrls([tab.url]), tab.id);
+});
+
+// Switching the toolbar number on or off takes effect on every open tab straight away.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.popupsBadge) return;
+  chrome.tabs.query({}).then((tabs) => tabs.forEach((t) => showBlockedBadge(t.id)));
 });

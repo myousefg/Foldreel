@@ -19,6 +19,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   WMV, FLV, 3GP and MPEG files now appear in the Library too.
 
 ### Changed
+- Browser extension 1.2.1: the toolbar icon shows how many pop-ups and click-catching layers the blocker stopped on
+  the current page (switch it off in the extension's settings), and the new app icon.
 - The Delete bars of Duplicates and Corrupted stay at the top while you scroll.
 - Corrupted shows large pictures in a grid instead of small rows.
 - Folders show their size in the Library, including in the details list and in small icons.

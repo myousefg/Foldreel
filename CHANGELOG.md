@@ -3,6 +3,22 @@
 All notable changes to Foldreel are recorded here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.2] - 2026-11-29
+
+### Changed
+- Foldreel is lighter on the computer. Everything it runs in the background (thumbnails, timeline pictures,
+  playable copies, saving an edit, the Corrupted check, Convert) now runs at below-normal priority and with a limited
+  number of threads, so the rest of the computer stays responsive.
+- Edit: turning a video and nothing else no longer re-encodes it. The file is marked as turned, as a phone does, so
+  it takes seconds, loses no quality and uses almost no processor or memory. Any other edit works as before.
+- Edit: the timeline pictures jump to a few spots in the video instead of decoding all of it, which is several
+  times faster and far lighter on long or 4K videos.
+- Thumbnails of videos are made two at a time instead of all at once, and a playable copy is made one at a time.
+- Videos and sounds load only their beginning until played, and are released as soon as the viewer or the Edit page
+  is closed, instead of keeping their memory; nothing keeps playing when the window is hidden to the tray.
+- The app is simply named Foldreel (it was "Foldreel - download, convert, rename, and watch your media, all in one
+  app" in Task Manager).
+
 ## [1.2.1] - 2026-11-29
 
 ### Added

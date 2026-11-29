@@ -60,6 +60,13 @@ export default function Edit() {
   const loopRef = useRef(loop);
   loopRef.current = loop;
 
+  // Leaving the page or opening another file hands the player's memory back at once (a removed element keeps its
+  // decoder and buffer until the browser collects it).
+  useEffect(() => () => {
+    const m = mediaRef.current;
+    if (m) { try { m.pause(); m.removeAttribute('src'); m.load(); } catch { /* already gone */ } }
+  }, [path]);
+
   // ── opening a file ──────────────────────────────────────────────────────────
   const load = useCallback(async (p) => {
     if (!p) return;
@@ -373,14 +380,14 @@ export default function Edit() {
           {kind === 'audio' ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
               <Music className="w-12 h-12" aria-hidden="true" />
-              <audio ref={mediaRef} src={mediaUrl(path)} preload="auto" onError={() => setPreviewFailed(true)} onLoadedMetadata={() => seek(start)} />
+              <audio ref={mediaRef} src={mediaUrl(path)} preload="metadata" onError={() => setPreviewFailed(true)} onLoadedMetadata={() => seek(start)} />
             </div>
           ) : (
             <div className="absolute" style={{ left: (stage.w - frame.w) / 2, top: (stage.h - frame.h) / 2, width: frame.w, height: frame.h }} data-testid="edit-frame">
               <div className="absolute inset-0 overflow-hidden">
                 {kind === 'video' ? (
                   <video
-                    ref={mediaRef} src={mediaUrl(path)} poster={poster} preload="auto" playsInline style={mediaStyle}
+                    ref={mediaRef} src={mediaUrl(path)} poster={poster} preload="metadata" playsInline style={mediaStyle}
                     onClick={togglePlay} onError={() => setPreviewFailed(true)}
                     onLoadedMetadata={() => seek(start)} data-testid="edit-video"
                   />

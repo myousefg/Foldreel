@@ -17,6 +17,14 @@ export default function PlayableVideo({ path, className = '', autoPlay = false, 
 
   useEffect(() => { setMode('native'); setPct(0); }, [path]);
 
+  // Closing the viewer must hand the video's memory back at once: an element that is merely removed keeps its
+  // decoder and read-ahead buffer until the browser gets round to collecting it (hundreds of MB for a 4K clip).
+  const videoRef = useRef(null);
+  useEffect(() => () => {
+    const v = videoRef.current;
+    if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch { /* already gone */ } }
+  }, [mode, path]);
+
   // While the copy is being made, ask how far it is.
   useEffect(() => {
     if (mode !== 'preparing') return undefined;
@@ -54,8 +62,8 @@ export default function PlayableVideo({ path, className = '', autoPlay = false, 
   }
   return (
     <video
-      key={`${mode}:${path}`} src={mode === 'copy' ? playUrl(path) : mediaUrl(path)} poster={thumbUrl(path, 1600)}
-      controls autoPlay={autoPlay} playsInline preload={autoPlay ? 'auto' : 'metadata'}
+      ref={videoRef} key={`${mode}:${path}`} src={mode === 'copy' ? playUrl(path) : mediaUrl(path)} poster={thumbUrl(path, 1600)}
+      controls autoPlay={autoPlay} playsInline preload="metadata"
       className={className} data-testid={testId} onClick={(e) => e.stopPropagation()}
       onError={cannotPlay}
       // sound but no picture: the codec was refused after the file opened

@@ -1,7 +1,7 @@
 {
   "name": "foldreel",
-  "version": "1.2.1",
-  "description": "Foldreel - download, convert, rename, and watch your media, all in one app",
+  "version": "1.2.2",
+  "description": "Foldreel",
   "author": "myousefg",
   "license": "MIT",
   "main": "electron/main.js",

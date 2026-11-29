@@ -87,6 +87,11 @@ CURRENT_OS = "windows" if os.name == "nt" else ("macos" if platform.system() == 
 # Keep console-subsystem children (gallery-dl.exe, ffmpeg, taskkill, ...) from
 # flashing a command window when the packaged GUI backend has no console itself.
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+# Work done for the person's convenience (thumbnails, frames, playable copies, edits, checks) runs below normal
+# priority and with a limited number of threads, so Foldreel never makes the computer feel slow.
+BG_FLAGS = CREATE_NO_WINDOW | (0x00004000 if os.name == "nt" else 0)  # BELOW_NORMAL_PRIORITY_CLASS
+_FF_THREADS = str(max(2, min(6, (os.cpu_count() or 4) // 2)))
+_ff_light = threading.Semaphore(2)  # thumbnails, filmstrips and waveforms: two at a time, never a flood
 
 
 def tool_path(name: str) -> Optional[str]:
@@ -150,7 +155,7 @@ DEFAULT_OUTPUT_DIR = (
     os.environ.get("FOLDREEL_DEFAULT_OUTPUT")
     or str(Path.home() / "Downloads" / "Foldreel")
 )
-APP_VERSION = "1.2.1"                                # single source at runtime
+APP_VERSION = "1.2.2"                                # single source at runtime
 # Set by the Electron shell when running as the Microsoft Store package. A Store app is
 # updated by the Store, and must not download and run replacement executables itself.
 IS_STORE = os.environ.get("FOLDREEL_STORE") == "1"
@@ -4619,8 +4624,8 @@ def _ff_decode(args: List[str], timeout: float) -> Optional[str]:
     if not ff:
         return None  # nothing to judge with: never call a file broken for that
     try:
-        r = subprocess.run([ff, "-v", "error", "-xerror", "-nostdin", *args], capture_output=True, timeout=timeout,
-                           creationflags=CREATE_NO_WINDOW)
+        r = subprocess.run([ff, "-v", "error", "-xerror", "-nostdin", "-threads", "2", *args], capture_output=True, timeout=timeout,
+                           creationflags=BG_FLAGS)
     except subprocess.TimeoutExpired:
         return None  # too slow to say; leave it unflagged
     except OSError:
@@ -4644,9 +4649,9 @@ def _ff_video_decode(path: str, pre: List[str], timeout: float) -> Optional[tupl
         return None
     try:
         r = subprocess.run(
-            [ff, "-v", "error", "-nostdin", *pre, "-i", path, "-map", "0:v:0", "-an", "-sn", "-dn",
+            [ff, "-v", "error", "-nostdin", "-threads", "2", *pre, "-i", path, "-map", "0:v:0", "-an", "-sn", "-dn",
              "-f", "null", "-progress", "pipe:1", "-nostats", "-"],
-            capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW)
+            capture_output=True, timeout=timeout, creationflags=BG_FLAGS)
     except (subprocess.TimeoutExpired, OSError):
         return None
     problems = [ln.strip() for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()]
@@ -4916,17 +4921,19 @@ def _video_thumb(p: Path, size: int = 320) -> Optional[Path]:
         return None
     common = ["-frames:v", "1", "-vf", f"scale={size}:-2", "-an", str(out)]
     # A 1s seek gives a livelier frame; fall back to frame 0 for very short clips.
-    for pre in (["-ss", "1", "-i", str(p)], ["-i", str(p)]):
-        try:
-            subprocess.run(
-                [ff, "-y", "-loglevel", "error", *pre, *common],
-                capture_output=True, timeout=20,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        except Exception:
-            return None
+    with _ff_light:
         if out.exists() and out.stat().st_size > 0:
-            return out
+            return out  # another request made it while this one waited
+        for pre in (["-ss", "1", "-i", str(p)], ["-i", str(p)]):
+            try:
+                subprocess.run(
+                    [ff, "-y", "-loglevel", "error", "-threads", "1", *pre, *common],
+                    capture_output=True, timeout=20, creationflags=BG_FLAGS,
+                )
+            except Exception:
+                return None
+            if out.exists() and out.stat().st_size > 0:
+                return out
     return None
 
 
@@ -5041,7 +5048,7 @@ def _convert_to_gif(video_path: Path, dest: Optional[Path] = None, fps: int = 15
     try:
         r = subprocess.run(
             argv, capture_output=True, timeout=300,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=BG_FLAGS,
         )
     except Exception:
         return None
@@ -5131,19 +5138,19 @@ def _convert_video(src: Path, dest: Path, target: str, quality: str) -> None:
     # the real extension makes it fail to pick a format at all. Keeping the
     # real extension last (".foldreel-tmp.mp4") is what makes this work.
     tmp = dest.with_name(f"{dest.stem}.foldreel-tmp{dest.suffix}")
-    argv = [ff, "-y", "-loglevel", "error", "-i", str(src)]
+    argv = [ff, "-y", "-loglevel", "error", "-threads", _FF_THREADS, "-i", str(src)]
     if target == "mp4":
-        argv += ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf),
+        argv += ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-threads", _FF_THREADS,
                   "-c:a", "aac", "-movflags", "+faststart"]
     elif target == "webm":
-        argv += ["-c:v", "libvpx-vp9", "-crf", str(crf), "-b:v", "0", "-c:a", "libopus"]
+        argv += ["-c:v", "libvpx-vp9", "-crf", str(crf), "-b:v", "0", "-threads", _FF_THREADS, "-c:a", "libopus"]
     else:
         raise ValueError(f"unsupported video target: {target}")
     argv.append(str(tmp))
     try:
         r = subprocess.run(
             argv, capture_output=True, timeout=1800,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=BG_FLAGS,
         )
         if r.returncode != 0 or not tmp.exists():
             raise RuntimeError((r.stderr or b"").decode("utf-8", "replace")[-2000:] or "ffmpeg failed")
@@ -5173,7 +5180,7 @@ def _video_frame_to_image(src: Path, dest: Path, target: str, quality: str, at: 
     try:
         r = subprocess.run(
             argv, capture_output=True, timeout=120,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=BG_FLAGS,
         )
         err = (r.stderr or b"").decode("utf-8", "replace")
         # Seeking past the end is not a crash: ffmpeg decodes nothing and either
@@ -5712,6 +5719,7 @@ def _edit_probe(p: Path) -> dict:
             if "rotation" in sd:
                 rot = int(round(float(sd["rotation"])))
         rot = rot or int(round(float((video.get("tags") or {}).get("rotate") or 0)))
+        out["rotation"] = rot
         if abs(rot) % 180 == 90:
             w, h = h, w
         out["width"], out["height"] = w, h
@@ -5905,7 +5913,7 @@ def _edit_command(ff: str, src: Path, info: dict, ops: EditOps, out: Path, fmt: 
             vf.append(f"scale=-2:'min({int(min(max(ops.height, 64), 4320))},ih)':flags=lanczos")
 
     crf = {"high": 18, "balanced": 23, "small": 28}.get(ops.quality, 18)
-    cmd = [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1"]
+    cmd = [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-threads", _FF_THREADS]
     if kind == "video" and still and seek > 0:
         cmd += ["-ss", f"{seek:.3f}"]
     elif not still and (start > 0 or (span and dur and start + span < dur - 0.01)):
@@ -5937,15 +5945,38 @@ def _edit_command(ff: str, src: Path, info: dict, ops: EditOps, out: Path, fmt: 
         cmd += {"jpg": ["-q:v", "2"], "webp": ["-q:v", "80"], "png": []}[fmt]
     elif fmt == "webm":
         chain = vf + ["scale=trunc(iw/2)*2:trunc(ih/2)*2"]
-        cmd += ["-vf", ",".join(chain), "-c:v", "libvpx-vp9", "-crf", str(crf + 12), "-b:v", "0", "-row-mt", "1"]
+        cmd += ["-vf", ",".join(chain), "-c:v", "libvpx-vp9", "-crf", str(crf + 12), "-b:v", "0", "-row-mt", "1", "-threads", _FF_THREADS]
         cmd += (["-af", ",".join(af), "-c:a", "libopus"] if want_audio and af else (["-c:a", "libopus"] if want_audio else ["-an"]))
     else:  # mp4
         chain = vf + ["scale=trunc(iw/2)*2:trunc(ih/2)*2", "format=yuv420p"]
-        cmd += ["-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf)]
+        cmd += ["-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-threads", _FF_THREADS]
         cmd += (["-af", ",".join(af), "-c:a", "aac", "-b:a", "160k"] if want_audio and af else (["-c:a", "aac", "-b:a", "160k"] if want_audio else ["-an"]))
         cmd += ["-movflags", "+faststart"]
     cmd.append(str(out))
     return cmd, out_len, temps
+
+
+def _edit_turn_only_command(ff: str, src: Path, info: dict, ops: EditOps, out: Path, fmt: str) -> Optional[List[str]]:
+    """Turning a video and nothing else needs no re-encoding: the picture is left as it is and the file is marked as
+    turned, which is what a phone does. It takes a moment and costs no quality. None when other edits are asked for."""
+    if info.get("kind") != "video" or ops.frame_at is not None or fmt != "mp4":
+        return None
+    if src.suffix.lower() not in (".mp4", ".mov", ".m4v"):
+        return None
+    rot = int(ops.rotate or 0) % 360
+    if rot == 0 or ops.flip_h or ops.flip_v or ops.crop or (ops.tone or "none") != "none" or ops.texts or ops.height:
+        return None
+    if ops.brightness or ops.contrast or ops.saturation or float(ops.speed or 1) != 1.0 or ops.mute:
+        return None
+    if abs(float(ops.volume) - 1.0) > 0.001 or ops.fade_in or ops.fade_out or ops.v_fade_in or ops.v_fade_out:
+        return None
+    dur = float(info.get("duration") or 0)
+    if float(ops.trim_start or 0) > 0.01 or (ops.trim_end and dur and float(ops.trim_end) < dur - 0.05):
+        return None
+    shown = int(info.get("rotation") or 0) - rot  # the file's angle is counterclockwise, ours is clockwise
+    shown = ((shown + 180) % 360) - 180
+    return [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-display_rotation", str(shown), "-i", str(src),
+            "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", str(out)]
 
 
 def _edit_out_path(src: Path, fmt: str) -> Path:
@@ -5962,23 +5993,34 @@ _edit_jobs: dict = {}
 _EDIT_JOB_CAP = 40
 
 
-def _edit_run(job_id: str, cmd: List[str], out_len: float, out: Path, temps: Optional[List[Path]] = None) -> None:
+def _edit_run(job_id: str, cmd: List[str], out_len: float, out: Path, temps: Optional[List[Path]] = None,
+              fallback: Optional[List[str]] = None) -> None:
     job = _edit_jobs[job_id]
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        job["proc"] = proc
         errbuf: List[str] = []
-        threading.Thread(target=lambda: errbuf.extend(proc.stderr.readlines()[-30:]), daemon=True).start()
-        for line in proc.stdout:
-            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-                try:
-                    secs = int(line.split("=", 1)[1]) / 1_000_000
-                    if out_len > 0:
-                        job["pct"] = max(0, min(99, int(secs / out_len * 100)))
-                except ValueError:
-                    pass
-        proc.wait()
+
+        def go(argv: List[str]):
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                    creationflags=BG_FLAGS)
+            job["proc"] = proc
+            errbuf.clear()
+            threading.Thread(target=lambda: errbuf.extend(proc.stderr.readlines()[-30:]), daemon=True).start()
+            for line in proc.stdout:
+                if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                    try:
+                        secs = int(line.split("=", 1)[1]) / 1_000_000
+                        if out_len > 0:
+                            job["pct"] = max(0, min(99, int(secs / out_len * 100)))
+                    except ValueError:
+                        pass
+            proc.wait()
+            return proc
+
+        proc = go(cmd)
+        if fallback and job.get("status") != "canceled" and not (proc.returncode == 0 and out.exists() and out.stat().st_size > 0):
+            out.unlink(missing_ok=True)
+            job["pct"] = 0
+            proc = go(fallback)
         if job.get("status") == "canceled":
             out.unlink(missing_ok=True)
         elif proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
@@ -6047,7 +6089,7 @@ _PLAY_DIR = BASE_DIR / "playback"
 _PLAY_CAP = 3 * 1024 ** 3
 _play_jobs: Dict[str, dict] = {}
 _play_lock = threading.Lock()
-_play_slots = threading.Semaphore(2)
+_play_slots = threading.Semaphore(1)
 
 
 def _play_out(p: Path) -> Path:
@@ -6092,11 +6134,11 @@ def _play_make(key: str, src: Path, out: Path) -> None:
         _play_prune()
         video = ["-c:v", "copy"] if vcodec == "h264" else [
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-vf", "scale='min(1920,iw)':-2"]
-        argv = [ff, "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *video,
+            "-vf", "scale='min(1920,iw)':-2", "-threads", _FF_THREADS]
+        argv = [ff, "-v", "error", "-nostdin", "-y", "-threads", _FF_THREADS, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *video,
                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(tmp)]
         with _play_slots:
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=BG_FLAGS)
             for raw in proc.stdout:
                 line = raw.decode("utf-8", "replace").strip()
                 if line.startswith("out_time_us=") and duration > 0:
@@ -6163,7 +6205,7 @@ def edit_info(path: str):
     return _edit_probe(_edit_source(path))
 
 
-def _edit_cached_png(p: Path, tag: str, build) -> Path:
+def _edit_cached_png(p: Path, tag: str, build=None, render=None) -> Path:
     st = p.stat()
     key = hashlib.sha1(f"{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|{tag}".encode()).hexdigest()
     out = THUMBS_DIR / f"{key}.png"
@@ -6173,11 +6215,15 @@ def _edit_cached_png(p: Path, tag: str, build) -> Path:
     if not ff:
         raise HTTPException(500, "ffmpeg is missing")
     THUMBS_DIR.mkdir(parents=True, exist_ok=True)
-    cmd = build(ff, out)
-    try:
-        subprocess.run(cmd, capture_output=True, timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception:
-        pass
+    with _ff_light:
+        if not (out.exists() and out.stat().st_size > 0):  # another request may have made it while this one waited
+            try:
+                if render:
+                    render(ff, out)
+                else:
+                    subprocess.run(build(ff, out), capture_output=True, timeout=120, creationflags=BG_FLAGS)
+            except Exception:
+                pass
     if not out.exists() or out.stat().st_size == 0:
         out.unlink(missing_ok=True)
         raise HTTPException(404, "Could not make the picture")
@@ -6194,10 +6240,40 @@ def edit_filmstrip(path: str, count: int = Query(12, ge=2, le=40), height: int =
     if dur <= 0:
         raise HTTPException(404, "No length")
 
-    def build(ff, out):
-        return [ff, "-hide_banner", "-y", "-i", str(p), "-an", "-sn", "-vf",
-                f"fps={count}/{dur:.3f},scale=-2:{height},tile={count}x1", "-frames:v", "1", str(out)]
-    return FileResponse(str(_edit_cached_png(p, f"film|{count}|{height}", build)), media_type="image/png")
+    def render(ff, out):
+        # One quick jump to each spot (keyframe only, one thread) instead of decoding the whole video.
+        from concurrent.futures import ThreadPoolExecutor
+        from PIL import Image
+        import io
+
+        def grab(i):
+            t = dur * (i + 0.5) / count
+            # Only key frames are decoded, which is a fraction of the work; the plain seek is the fallback.
+            for skip in (["-skip_frame", "nokey"], []):
+                r = subprocess.run([ff, "-v", "error", "-nostdin", "-threads", "1", *skip, "-ss", f"{t:.3f}",
+                                    "-i", str(p), "-frames:v", "1", "-an", "-sn", "-vf", f"scale=-2:{height}",
+                                    "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"],
+                                   capture_output=True, timeout=30, creationflags=BG_FLAGS)
+                try:
+                    if r.stdout:
+                        return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+                except Exception:  # noqa: BLE001
+                    pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            frames = list(ex.map(grab, range(count)))
+        good = [f for f in frames if f is not None]
+        if not good:
+            return
+        w, h = good[0].size
+        strip = Image.new("RGB", (w * count, h), (0, 0, 0))
+        last = good[0]
+        for i, f in enumerate(frames):
+            last = f if f is not None else last
+            strip.paste(last, (i * w, 0))
+        strip.save(out, "PNG")
+    return FileResponse(str(_edit_cached_png(p, f"film|{count}|{height}", render=render)), media_type="image/png")
 
 
 @api.get("/edit/waveform")
@@ -6227,11 +6303,15 @@ def edit_export(body: EditExportIn):
         raise HTTPException(400, "This file has no sound")
     out = _edit_out_path(p, fmt)
     cmd, out_len, temps = _edit_command(ff, p, info, ops, out, fmt)
+    fast = _edit_turn_only_command(ff, p, info, ops, out, fmt)
+    fallback = None
+    if fast:
+        cmd, fallback = fast, cmd  # if the quick way fails for this file, the full edit runs instead
     while len(_edit_jobs) >= _EDIT_JOB_CAP:
         _edit_jobs.pop(next(iter(_edit_jobs)))
     job_id = uuid.uuid4().hex
     _edit_jobs[job_id] = {"status": "running", "pct": 0, "out_path": str(out), "out_name": out.name, "error": ""}
-    threading.Thread(target=_edit_run, args=(job_id, cmd, out_len, out, temps), daemon=True).start()
+    threading.Thread(target=_edit_run, args=(job_id, cmd, out_len, out, temps, fallback), daemon=True).start()
     return {"id": job_id, "out_path": str(out), "out_name": out.name}
 
 

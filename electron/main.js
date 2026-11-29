@@ -420,7 +420,14 @@ function createWindow() {
   if (DEV) mainWindow.webContents.openDevTools({ mode: 'detach' });
 
   mainWindow.on('close', e => {
-    if (!isQuitting) { e.preventDefault(); mainWindow.hide(); }
+    if (!isQuitting) {
+      e.preventDefault();
+      mainWindow.hide();
+      // Hidden in the tray: nothing should keep playing.
+      mainWindow.webContents.executeJavaScript(
+        "document.querySelectorAll('video,audio').forEach(v=>{try{v.pause()}catch(e){}})",
+      ).catch(() => {});
+    }
   });
 }
 

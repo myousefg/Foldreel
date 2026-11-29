@@ -13,6 +13,8 @@ gradients and shadows), and writes:
     electron/assets/icon.ico        16..256, tray, window, installer
     frontend/public/icon.png|ico    in-app logo and favicon
     build/appx/*.png                Microsoft Store tiles and logos
+    extension/icons/icon*.png       the browser extension's toolbar and Web Store icons
+    dist/store-assets/*.png         icons to upload to the Microsoft Store and Chrome Web Store listings (not tracked)
 """
 import io
 import os
@@ -25,7 +27,7 @@ ASSETS = os.path.join(ROOT, "electron", "assets")
 PUBLIC = os.path.join(ROOT, "frontend", "public")
 APPX = os.path.join(ROOT, "build", "appx")
 SVG = os.path.join(ASSETS, "icon.svg")
-STORE_BG = (0x1B, 0x1D, 0x23, 255)  # "backgroundColor" in package.json's appx block
+STORE_BG = (0x0F, 0x0F, 0x12, 255)  # "backgroundColor" in package.json's appx block
 
 
 def rasterise(size):
@@ -79,4 +81,16 @@ square(300, 0.06).save(os.path.join(APPX, "Square150x150Logo.png"))
 wide(620, 300).save(os.path.join(APPX, "Wide310x150Logo.png"))
 square(142, 0.06).save(os.path.join(APPX, "SmallTile.png"))
 square(620, 0.06).save(os.path.join(APPX, "LargeTile.png"))
+# The browser extension uses the same mark.
+EXT = os.path.join(ROOT, "extension", "icons")
+os.makedirs(EXT, exist_ok=True)
+for size in (16, 32, 48, 128):
+    at(size).save(os.path.join(EXT, f"icon{size}.png"))
+
+# Listing icons for the two Stores (dist/ is not tracked).
+LIST = os.path.join(ROOT, "dist", "store-assets")
+os.makedirs(LIST, exist_ok=True)
+at(1080).save(os.path.join(LIST, "microsoft-store-icon-1080.png"))
+at(300).save(os.path.join(LIST, "microsoft-store-icon-300.png"))
+at(128).save(os.path.join(LIST, "chrome-web-store-icon-128.png"))
 print("icons written")

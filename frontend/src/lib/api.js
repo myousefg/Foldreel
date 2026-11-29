@@ -22,6 +22,8 @@ const tokenParam = API_TOKEN ? `&token=${encodeURIComponent(API_TOKEN)}` : '';
 export const thumbUrl = (path, size) => `${API_HOST}/api/thumb?path=${encodeURIComponent(path)}${size ? `&size=${size}` : ''}${tokenParam}`;
 export const watchAvatarUrl = (id) => `${API_HOST}/api/watches/${encodeURIComponent(id)}/avatar${tokenParam ? `?${tokenParam.slice(1)}` : ''}`;
 export const mediaUrl = (path) => `${API_HOST}/api/media?path=${encodeURIComponent(path)}${tokenParam}`;
+export const playUrl = (path) => `${API_HOST}/api/media/play?path=${encodeURIComponent(path)}${tokenParam}`;
+export const playStatus = (path) => api.get('/media/play/status', { params: { path }, timeout: 15000 }).then(r => r.data);
 export const organizeThumbUrl = (path, size) => `${API_HOST}/api/organize/thumb?path=${encodeURIComponent(path)}${size ? `&size=${size}` : ''}${tokenParam}`;
 
 export const jobsApi = {

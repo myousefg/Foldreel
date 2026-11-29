@@ -3492,8 +3492,8 @@ def get_job_log(job_id: str):
     return {"log": p.read_text(encoding="utf-8", errors="replace") if p and p.is_file() else ""}
 
 
-_IMG_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".jxl", ".svg"}
-_VID_EXT = {".mp4", ".webm", ".mkv", ".mov", ".m4v", ".gifv", ".hevc"}
+_IMG_EXT = {".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".bmp", ".avif", ".jxl", ".svg", ".heic", ".heif", ".tif", ".tiff"}
+_VID_EXT = {".mp4", ".webm", ".mkv", ".mov", ".m4v", ".gifv", ".hevc", ".avi", ".wmv", ".flv", ".3gp", ".mpg", ".mpeg", ".ogv", ".m2ts", ".mts"}
 
 
 def _custom_dest(opts: Optional[dict]) -> str:
@@ -4688,9 +4688,34 @@ def _check_image(path: str) -> str:
         return "Not a readable picture" if err else ""
     except Exception as e:  # noqa: BLE001 - any decode failure is the answer
         msg = str(e).lower()
-        if "truncated" in msg:
+        if "truncated" in msg or "broken data stream" in msg:
+            # A picture that only lacks its last bytes (many apps leave off the end marker) still shows in full in
+            # every viewer. It is cut short only when the bottom of the picture is missing.
+            if _picture_reaches_the_bottom(path):
+                return ""
             return "The file is cut short"
         return ("Damaged: " + str(e))[:160]
+
+
+_pil_lenient = threading.Lock()  # Pillow's lenient-decoding switch is global: one user of it at a time
+
+
+def _picture_reaches_the_bottom(path: str) -> bool:
+    """Decode a picture leniently and look at its last rows: a missing end of file leaves them blank (flat grey or
+    black), a file that only lacks its closing bytes has real picture there."""
+    from PIL import Image, ImageFile
+    with _pil_lenient:
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        try:
+            with Image.open(path) as im:
+                im.load()
+                w, h = im.size
+                strip = im.convert("RGB").crop((0, max(0, h - max(4, h // 25)), w, h))
+                return any(hi - lo > 6 for lo, hi in strip.getextrema())
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            ImageFile.LOAD_TRUNCATED_IMAGES = False
 
 
 def _check_video(path: str, deep: bool) -> str:
@@ -5070,9 +5095,12 @@ def _convert_photo(src: Path, dest: Path, target: str, quality: str) -> None:
     and overwrite one file at once; a crash mid-write would also corrupt an
     unrelated existing dest, not just leave a stray temp file behind."""
     _ensure_heif_opener()
-    from PIL import Image
+    from PIL import Image, ImageFile
     q = _PHOTO_QUALITY.get(quality, 92)
     tmp = dest.with_name(f"{dest.stem}.foldreel-tmp{dest.suffix}")
+    # A picture that only lacks its closing bytes shows fine everywhere; convert it instead of refusing.
+    _pil_lenient.acquire()
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
     try:
         with Image.open(src) as im:
             im.load()  # force the full decode from src before touching dest/tmp
@@ -5086,6 +5114,8 @@ def _convert_photo(src: Path, dest: Path, target: str, quality: str) -> None:
                 raise ValueError(f"unsupported photo target: {target}")
         os.replace(tmp, dest)
     finally:
+        ImageFile.LOAD_TRUNCATED_IMAGES = False
+        _pil_lenient.release()
         tmp.unlink(missing_ok=True)  # no-op once the replace above has moved it
 
 
@@ -5969,6 +5999,32 @@ def _edit_run(job_id: str, cmd: List[str], out_len: float, out: Path, temps: Opt
                 pass
 
 
+# Pictures a browser can not show (HEIC from a phone, TIFF) are served as a JPEG made once and kept.
+_NOT_BROWSER_IMG = {".heic", ".heif", ".tif", ".tiff"}
+
+
+def _image_for_view(p: Path) -> Optional[Path]:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    key = hashlib.sha1(f"{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|view".encode()).hexdigest()
+    out = THUMBS_DIR / f"{key}.jpg"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    try:
+        _ensure_heif_opener()
+        from PIL import Image, ImageOps
+        with Image.open(p) as im:
+            im.load()
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((8000, 8000))
+            im.convert("RGB").save(out, "JPEG", quality=92)
+    except Exception:
+        return None
+    return out if out.exists() and out.stat().st_size > 0 else None
+
+
 @api.get("/media")
 def media_file(path: str):
     """A picture, video or sound file for the in-app player. Supports seeking (Range)."""
@@ -5976,7 +6032,123 @@ def media_file(path: str):
     ext = p.suffix.lower()
     if not p.is_file() or ext not in (_IMG_EXT | _VID_EXT | _EDIT_VID_EXT | _AUD_EXT):
         raise HTTPException(404, "Not found")
+    if ext in _NOT_BROWSER_IMG:
+        shown = _image_for_view(p)
+        if not shown:
+            raise HTTPException(415, "This picture can not be shown")
+        return FileResponse(str(shown), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
     return FileResponse(str(p), media_type=_MEDIA_TYPES.get(ext), headers={"Cache-Control": "private, max-age=60"})
+
+
+# A video the player can not decode (H.265 from a phone, AVI, WMV, ProRes, an odd MKV) is turned into a plain
+# H.264 + AAC MP4 once and kept, so it plays inside Foldreel. A video that is already H.264 is only re-wrapped,
+# which takes seconds; anything else is re-encoded, which takes about as long as the video lasts or less.
+_PLAY_DIR = BASE_DIR / "playback"
+_PLAY_CAP = 3 * 1024 ** 3
+_play_jobs: Dict[str, dict] = {}
+_play_lock = threading.Lock()
+_play_slots = threading.Semaphore(2)
+
+
+def _play_out(p: Path) -> Path:
+    st = p.stat()
+    key = hashlib.sha1(f"{p.resolve()}|{st.st_mtime_ns}|{st.st_size}|play1".encode()).hexdigest()
+    return _PLAY_DIR / f"{key}.mp4"
+
+
+def _play_prune() -> None:
+    try:
+        files = sorted(_PLAY_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
+        total = sum(f.stat().st_size for f in files)
+        while files and total > _PLAY_CAP:
+            f = files.pop(0)
+            total -= f.stat().st_size
+            f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _play_make(key: str, src: Path, out: Path) -> None:
+    job = _play_jobs[key]
+    tmp = out.with_suffix(".part.mp4")
+    try:
+        ff = _ffmpeg_bin()
+        if not ff:
+            job.update(status="error", error="ffmpeg is missing")
+            return
+        probe = tool_path("ffprobe") or shutil.which("ffprobe")
+        duration, vcodec = 0.0, ""
+        if probe:
+            try:
+                r = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                    "stream=codec_name:format=duration", "-of", "json", str(src)],
+                                   capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+                info = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+                vcodec = ((info.get("streams") or [{}])[0].get("codec_name") or "").lower()
+                duration = float((info.get("format") or {}).get("duration") or 0)
+            except (subprocess.TimeoutExpired, OSError, ValueError, TypeError):
+                pass
+        _PLAY_DIR.mkdir(parents=True, exist_ok=True)
+        _play_prune()
+        video = ["-c:v", "copy"] if vcodec == "h264" else [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-vf", "scale='min(1920,iw)':-2"]
+        argv = [ff, "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", *video,
+                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(tmp)]
+        with _play_slots:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if line.startswith("out_time_us=") and duration > 0:
+                    try:
+                        job["pct"] = max(0, min(99, int(int(line[12:]) / 1_000_000 * 100 / duration)))
+                    except ValueError:
+                        pass
+            err = proc.stderr.read().decode("utf-8", "replace").strip()
+            rc = proc.wait()
+        if rc != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            job.update(status="error", error=(err.splitlines() or ["ffmpeg could not convert this video"])[-1][:200])
+            tmp.unlink(missing_ok=True)
+            return
+        os.replace(tmp, out)
+        job.update(status="ready", pct=100)
+    except Exception as e:  # noqa: BLE001
+        log.exception("playback copy failed")
+        job.update(status="error", error=str(e)[:200])
+        tmp.unlink(missing_ok=True)
+
+
+@api.get("/media/play/status")
+def media_play_status(path: str):
+    """Starts making a playable copy of a video if there is none, and says how far it is."""
+    p = Path(path)
+    if not p.is_file() or p.suffix.lower() not in (_VID_EXT | _EDIT_VID_EXT):
+        raise HTTPException(404, "Not found")
+    out = _play_out(p)
+    if out.exists() and out.stat().st_size > 0:
+        out.touch()
+        return {"status": "ready", "pct": 100}
+    key = out.stem
+    with _play_lock:
+        job = _play_jobs.get(key)
+        if job is None or (job["status"] == "error" and time.time() - job.get("at", 0) > 60):
+            job = _play_jobs[key] = {"status": "running", "pct": 0, "error": "", "at": time.time()}
+            threading.Thread(target=_play_make, args=(key, p, out), name="play-copy", daemon=True).start()
+    if job["status"] == "error":
+        job["at"] = job.get("at") or time.time()
+    return {"status": job["status"], "pct": job["pct"], "error": job.get("error", "")}
+
+
+@api.get("/media/play")
+def media_play(path: str):
+    """The playable copy made by /media/play/status. Supports seeking (Range)."""
+    p = Path(path)
+    if not p.is_file():
+        raise HTTPException(404, "Not found")
+    out = _play_out(p)
+    if not out.exists() or out.stat().st_size == 0:
+        raise HTTPException(404, "Not ready")
+    return FileResponse(str(out), media_type="video/mp4", headers={"Cache-Control": "private, max-age=60"})
 
 
 def _edit_source(path: str) -> Path:

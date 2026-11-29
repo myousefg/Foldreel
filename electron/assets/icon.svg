@@ -1,28 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="tile" x1="200" y1="20" x2="820" y2="1010" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3C414E"/><stop offset="1" stop-color="#14161B"/>
+    <linearGradient id="tile" x1="160" y1="30" x2="860" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#26262C"/><stop offset="0.5" stop-color="#101013"/><stop offset="1" stop-color="#050506"/>
     </linearGradient>
-    <linearGradient id="reel" x1="300" y1="280" x2="720" y2="860" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFA45E"/><stop offset="1" stop-color="#FF4A3A"/>
+    <linearGradient id="arrow" x1="0" y1="230" x2="0" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D5D8E0"/>
     </linearGradient>
     <linearGradient id="flap" x1="716" y1="308" x2="996" y2="28" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#D5D9E2"/><stop offset="1" stop-color="#FFFFFF"/>
+      <stop offset="0" stop-color="#45454F"/><stop offset="1" stop-color="#7B7B88"/>
     </linearGradient>
-    <linearGradient id="gloss" x1="0" y1="28" x2="0" y2="560" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="gloss" x1="0" y1="28" x2="0" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <filter id="lift" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#000" flood-opacity="0.55"/></filter>
-    <filter id="fold" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="-10" dy="12" stdDeviation="12" flood-color="#000" flood-opacity="0.55"/></filter>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#000" flood-opacity="0.7"/></filter>
+    <filter id="fold" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="-8" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.65"/></filter>
   </defs>
-  <path id="shape" d="M248 28 H716 L996 308 V776 A220 220 0 0 1 776 996 H248 A220 220 0 0 1 28 776 V248 A220 220 0 0 1 248 28 Z" fill="url(#tile)"/>
+  <path d="M248 28 H716 L996 308 V776 A220 220 0 0 1 776 996 H248 A220 220 0 0 1 28 776 V248 A220 220 0 0 1 248 28 Z" fill="url(#tile)"/>
   <path d="M248 28 H716 L996 308 V776 A220 220 0 0 1 776 996 H248 A220 220 0 0 1 28 776 V248 A220 220 0 0 1 248 28 Z" fill="url(#gloss)"/>
-  <path d="M248 31 H715 L993 309 V776 A217 217 0 0 1 776 993 H248 A217 217 0 0 1 31 776 V248 A217 217 0 0 1 248 31 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+  <path d="M248 31 H715 L993 309 V776 A217 217 0 0 1 776 993 H248 A217 217 0 0 1 31 776 V248 A217 217 0 0 1 248 31 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="3"/>
   <path d="M716 28 L996 308 H744 Q716 308 716 280 Z" fill="url(#flap)" filter="url(#fold)"/>
-  <g filter="url(#lift)"><circle cx="500" cy="570" r="300" fill="url(#reel)"/></g>
-  <g fill="#17191F">
-    <circle cx="500" cy="378" r="56"/><circle cx="666" cy="474" r="56"/><circle cx="666" cy="666" r="56"/>
-    <circle cx="500" cy="762" r="56"/><circle cx="334" cy="666" r="56"/><circle cx="334" cy="474" r="56"/>
+  <g filter="url(#lift)" fill="url(#arrow)" stroke="url(#arrow)">
+    <rect x="440" y="232" width="144" height="300" rx="72" stroke="none"/>
+    <path d="M286 500 H738 L512 730 Z" stroke-width="56" stroke-linejoin="round"/>
+    <path d="M290 770 V806 Q290 850 334 850 H690 Q734 850 734 806 V770" fill="none" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <path d="M452 500 Q452 480 470 490 L596 556 Q616 570 596 584 L470 650 Q452 660 452 640 Z" fill="#FFFFFF"/>
 </svg>

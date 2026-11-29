@@ -74,7 +74,7 @@
       "publisherDisplayName": "myousefg",
       "displayName": "Foldreel",
       "showNameOnTiles": true,
-      "backgroundColor": "#1B1D23"
+      "backgroundColor": "#0F0F12"
     },
     "nsis": {
       "oneClick": false,

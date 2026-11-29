@@ -342,6 +342,7 @@
     "clipCopied": "{{count}} copied",
     "organizeShort": "Organize",
     "edit": "Edit",
+    "preparing": "Getting this video ready to play… {{pct}}%",
     "cantPlay": "This video format can't play inside Foldreel. Use Open to play it in your video player."
   },
   "convert": {

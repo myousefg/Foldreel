@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { mediaUrl } from '@/lib/api';
+import PlayableVideo from '@/components/PlayableVideo';
+import { mediaUrl, thumbUrl } from '@/lib/api';
 import { isElectron } from '@/lib/electron';
 import { formatSize } from '@/lib/utils';
 
@@ -50,8 +51,9 @@ export default function CompareDialog({ groups, index, onIndex, sel, toggle, kee
               <div key={f.path} className={`flex-1 min-w-[300px] min-h-0 flex flex-col rounded-xl border bg-card overflow-hidden ${marked ? 'border-destructive ring-1 ring-destructive' : 'border-border'}`} data-testid="library-compare-file">
                 <div className="relative flex-1 min-h-0 bg-black/90 flex items-center justify-center">
                   {f.kind === 'video'
-                    ? <video src={mediaUrl(f.path)} controls preload="metadata" className="max-w-full max-h-full" />
-                    : <img src={mediaUrl(f.path)} alt={f.name} draggable={false} className="max-w-full max-h-full object-contain" />}
+                    ? <PlayableVideo path={f.path} className="max-w-full max-h-full" />
+                    : <img src={mediaUrl(f.path)} alt={f.name} draggable={false} className="max-w-full max-h-full object-contain"
+                      onError={(e) => { if (!e.currentTarget.dataset.fell) { e.currentTarget.dataset.fell = '1'; e.currentTarget.src = thumbUrl(f.path, 1600); } }} />}
                   {i === 0 && <span className="absolute start-2 top-2 rounded bg-black/70 text-white text-[10px] px-1.5 py-0.5">{t('library.dupOldest')}</span>}
                   {marked && <span className="absolute end-2 top-2 rounded bg-destructive text-white text-[11px] px-2 py-0.5">{t('library.compareMarked')}</span>}
                 </div>

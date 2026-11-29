@@ -13,7 +13,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   Keep this one or Delete this one for each. Arrow keys move between sets.
 - Corrupted: **Not damaged** keeps a file out of the list, and the list can be filtered and sorted by type, name,
   size or date, with videos and pictures in their own sections.
-- A new app icon: a graphite tile with a folded corner and an orange film reel.
+- A refined app icon: the original black tile with the white download arrow, now with a tray, soft depth and a folded corner.
+- Videos and photos in any format play and show in the viewer and in Compare: H.265, AVI, WMV, MOV and MKV videos
+  get a playable copy made once (with progress), and HEIC and TIFF photos are shown as pictures. HEIC, TIFF, AVI,
+  WMV, FLV, 3GP and MPEG files now appear in the Library too.
 
 ### Changed
 - The Delete bars of Duplicates and Corrupted stay at the top while you scroll.
@@ -25,7 +28,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Converting files no longer ends in "Something broke on this screen" once a conversion has finished.
 - Corrupted no longer lists videos that play. A stray complaint in the sound, or one bad frame, is not damage; a
   file that cannot be opened, has no picture, or has many bad frames is. Files listed by 1.2.0 are checked again.
-- Corrupted no longer lists files it could not open because of their name or path.
+- Corrupted no longer lists files it could not open because of their name or path, or pictures that only lack
+  their closing bytes and show in full everywhere. Convert accepts those pictures too instead of failing.
 - Watch: creators that were already up to date now get their profile picture, instead of the site's logo.
 
 ## [1.2.0] - 2026-11-27

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Play, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/context/I18nProvider';
+import PlayableVideo from '@/components/PlayableVideo';
 import { mediaUrl, thumbUrl } from '@/lib/api';
 import { isElectron } from '@/lib/electron';
 
@@ -55,16 +56,16 @@ export default function MediaLightbox({ files, index, onIndex, onClose }) {
 
       <div className="relative flex-1 min-h-0 flex items-center justify-center px-16 pb-6">
         {file.kind === 'video' && !playFailed ? (
-          <video
-            key={file.path} src={mediaUrl(file.path)} poster={thumbUrl(file.path, 1600)} controls autoPlay playsInline
-            className="max-w-full max-h-full rounded-md bg-black" data-testid="lightbox-video"
-            onClick={(e) => e.stopPropagation()} onError={() => setPlayFailed(true)}
+          <PlayableVideo
+            path={file.path} autoPlay className="max-w-full max-h-full rounded-md bg-black" testId="lightbox-video"
+            onFail={() => setPlayFailed(true)}
           />
         ) : (
           <img
-            key={file.path} src={thumbUrl(file.path, 1600)} alt={file.name} draggable={false}
+            key={file.path} src={file.kind === 'video' ? thumbUrl(file.path, 1600) : mediaUrl(file.path)} alt={file.name} draggable={false}
             className="max-w-full max-h-full object-contain rounded-md"
             onClick={(e) => e.stopPropagation()}
+            onError={(e) => { if (file.kind !== 'video' && !e.currentTarget.dataset.fell) { e.currentTarget.dataset.fell = '1'; e.currentTarget.src = thumbUrl(file.path, 1600); } }}
           />
         )}
         {file.kind === 'video' && playFailed && (
